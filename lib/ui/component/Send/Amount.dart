@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pattern_formatter/pattern_formatter.dart';
 import 'package:sats/cubit/wallet/send.dart';
 import 'package:sats/pkg/extensions.dart';
+import 'package:sats/ui/component/Send/CoinSelect.dart';
 
 class AmountRow extends StatefulWidget {
   const AmountRow({super.key});
@@ -29,7 +30,8 @@ class _AmountRowState extends State<AmountRow> {
   Widget build(BuildContext c) {
     final amount = c.select((SendCubit sc) => sc.state.amount);
     final isSweep = c.select((SendCubit sc) => sc.state.sweepWallet);
-    final balance = c.select((SendCubit sc) => sc.state.balance);
+    final available = c.select((SendCubit sc) => sc.state.available);
+    final manual = c.select((SendCubit sc) => sc.state.manualSelection);
 
     if (amount != _controller.text) _controller.text = amount;
 
@@ -52,7 +54,9 @@ class _AmountRowState extends State<AmountRow> {
                   icon: const Icon(Icons.clear),
                 ),
                 hintText: isSweep
-                    ? 'WALLET WILL BE EMPTIED'
+                    ? (manual
+                          ? 'ALL SELECTED COINS WILL BE SENT'
+                          : 'WALLET WILL BE EMPTIED')
                     : 'Amount in SATS'.toUpperCase(),
                 hintStyle: isSweep
                     ? TextStyle(color: c.colours.onSurface)
@@ -70,7 +74,7 @@ class _AmountRowState extends State<AmountRow> {
           children: [
             Text(
               isSweep
-                  ? '    BTC: ' + balance.toBtc()
+                  ? '    BTC: ' + available.toBtc()
                   : '    BTC: ' + amount.toBtc(),
               style: c.fonts.bodySmall!.copyWith(
                 color: c.colours.onSurface.withValues(alpha: 0.7),
@@ -83,12 +87,15 @@ class _AmountRowState extends State<AmountRow> {
               child: Text(
                 isSweep
                     ? 'Change amount'.toUpperCase()
-                    : 'Sweep Wallet'.toUpperCase(),
+                    : (manual ? 'Send all selected' : 'Sweep Wallet')
+                          .toUpperCase(),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 100),
+        const SizedBox(height: 16),
+        const CoinSelectRow(),
+        const SizedBox(height: 68),
         SizedBox(
           height: 52,
           child: ElevatedButton(

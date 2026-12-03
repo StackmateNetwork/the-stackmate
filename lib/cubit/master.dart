@@ -50,6 +50,23 @@ class MasterKeyCubit extends Cubit<MasterKeyState> {
     emit(state.copyWith(key: key, error: null));
   }
 
+  /// Whether every seed on this device, mainnet and testnet, has passed
+  /// its backup test. Imported seeds count as backed up.
+  Future<bool> allSeedsBackedUp() async {
+    for (final name in [mainkey, testkey]) {
+      final value = await storage.getValue(name);
+      if (value.hasError) {
+        if (value.error == noKeyError) continue;
+        throw value.error!;
+      }
+      final key = MasterKey.fromJson(
+        jsonDecode(value.result!) as Map<String, dynamic>,
+      );
+      if (key.seed != null && key.backedUp == false) return false;
+    }
+    return true;
+  }
+
   Future<void> save(String root, String fingerPrint, String seed) =>
       _saveMaster(root, fingerPrint, seed, backedUp: true);
 

@@ -31,11 +31,11 @@ dependencies:
   json_annotation: ^4.12.0
   material_ui: ^1.11.0
   mobile_scanner: ^7.5.0
-  numeric_keyboard: ^1.1.0
   oktoast: ^3.4.0
   path: ^1.9.1
   path_provider: ^2.1.6
   pattern_formatter: ^5.0.0
+  pointycastle: ^3.9.1
   qr_flutter: ^4.1.0
   share_plus: ^13.3.1
   sqflite: ^2.4.6

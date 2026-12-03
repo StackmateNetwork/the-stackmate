@@ -10,10 +10,13 @@ import 'package:sats/cubit/master.dart';
 import 'package:sats/cubit/node.dart';
 import 'package:sats/cubit/wallet/signer.dart';
 import 'package:sats/cubit/wallets.dart';
+import 'package:sats/model/label.dart';
+import 'package:sats/model/utxo.dart';
 import 'package:sats/model/wallet.dart';
 import 'package:sats/pkg/_locator.dart';
 import 'package:sats/pkg/bip21.dart';
 import 'package:sats/pkg/interface/clipboard.dart';
+import 'package:sats/pkg/interface/labels.dart';
 import 'package:sats/pkg/interface/qr_scanner.dart';
 import 'package:sats/pkg/interface/share.dart';
 import 'package:sats/pkg/interface/storage.dart';
@@ -51,6 +54,18 @@ abstract class SendState with _$SendState {
     int? finalFee,
     int? finalAmount,
     @Default(false) bool sweepWallet,
+
+    /// The wallet's coins as of its last sync; empty until loaded.
+    @Default([]) List<Utxo> utxos,
+
+    /// Outpoints the user marked "do not spend".
+    @Default({}) Set<String> frozen,
+
+    /// Outpoints the user picked to spend; empty means automatic selection.
+    @Default({}) Set<String> selected,
+
+    /// The wallet's labels, keyed by [labelKey].
+    @Default({}) Map<String, String> labels,
   }) = _SendState;
 
   const SendState._();
@@ -60,6 +75,41 @@ abstract class SendState with _$SendState {
   bool zeroBalanceAmt() => balance != null && balance == 0;
 
   bool get isBusy => calculatingFees || buildingTx || sendingTx;
+
+  bool get manualSelection => selected.isNotEmpty;
+
+  /// Coins that may be spent: frozen ones are left out.
+  List<Utxo> get spendableUtxos =>
+      utxos.where((u) => !frozen.contains(u.outpoint)).toList();
+
+  int get frozenTotal => utxos
+      .where((u) => frozen.contains(u.outpoint))
+      .fold(0, (sum, u) => sum + u.value);
+
+  int get selectedTotal => utxos
+      .where((u) => selected.contains(u.outpoint))
+      .fold(0, (sum, u) => sum + u.value);
+
+  /// What this send can spend at most: the selected coins, else the balance
+  /// minus frozen coins.
+  int get available {
+    if (manualSelection) return selectedTotal;
+    final total = balance ?? wallet.balance;
+    return (total - frozenTotal).clamp(0, total);
+  }
+
+  /// Frozen outpoints that are still in the wallet.
+  List<String> get frozenOutpoints => [
+    for (final u in utxos)
+      if (frozen.contains(u.outpoint)) u.outpoint,
+  ];
+
+  String? coinLabel(Utxo u) => coinLabelIn(
+    labels,
+    outpoint: u.outpoint,
+    address: u.address,
+    txid: u.txid,
+  );
 
   SendState clearErrors() => copyWith(
     errLoading: '',
@@ -83,6 +133,7 @@ class SendCubit extends Cubit<SendState> {
     this._fees,
     this._storage,
     this._masterKeyCubit,
+    this._labels,
     Wallet wallet,
   ) : super(SendState(wallet: wallet)) {
     _init(withQR);
@@ -98,11 +149,17 @@ class SendCubit extends Cubit<SendState> {
   final IStackMateBitcoin _core;
   final FeesCubit _fees;
   final MasterKeyCubit _masterKeyCubit;
+  final ILabelStore _labels;
 
   static const emailShareTxidSubject = 'Transaction ID';
   static const dustLimit = 546;
   static const belowDustError = 'Amount is below dust ($dustLimit sats).';
   static const insufficientBalanceError = 'Insufficient balance.';
+  static const frozenBalanceError =
+      'Not enough unfrozen coins. Unfreeze or select coins to spend.';
+  static const insufficientSelectedError =
+      'The selected coins do not cover this amount.';
+  static const nothingToSweepError = 'No spendable coins to send.';
   static const invalidAddressError = 'Invalid address for this network.';
   static const invalidAmountError = 'Invalid amount.';
   static const invalidFeeError = 'Invalid fee.';
@@ -116,8 +173,58 @@ class SendCubit extends Cubit<SendState> {
   static const _feeMaxAge = Duration(minutes: 10);
 
   Future<void> _init(bool withQR) async {
+    _loadCoinMarks();
     await getBalance();
+    await loadUtxos();
     if (withQR) await scanAddress();
+  }
+
+  void _loadCoinMarks() {
+    final uid = state.wallet.uid;
+    emit(
+      state.copyWith(
+        frozen: _labels.frozen(uid),
+        labels: _labels.forWallet(uid),
+      ),
+    );
+  }
+
+  /// Reads the coins from the wallet database. Selected coins that are gone
+  /// are dropped from the selection.
+  Future<void> loadUtxos() async {
+    try {
+      final wallet = state.wallet;
+      final dbPath = await walletDbPath(wallet.label, wallet.uid);
+      final utxos = (await BitcoinWorker.listUnspent(
+        descriptor: wallet.descriptor,
+        dbPath: dbPath,
+      )).orThrow();
+      final present = {for (final u in utxos) u.outpoint};
+      emit(
+        state.copyWith(
+          utxos: utxos,
+          selected: state.selected.intersection(present),
+        ),
+      );
+    } catch (e, s) {
+      // Coin control is unavailable; automatic selection still works.
+      _logger.logException(e, 'SendCubit.loadUtxos', s);
+    }
+  }
+
+  /// Adds or removes a coin from the manual selection. Frozen coins can't be
+  /// selected.
+  void toggleCoin(String outpoint) {
+    if (state.isBusy || state.frozen.contains(outpoint)) return;
+    final selected = {...state.selected};
+    if (!selected.remove(outpoint)) selected.add(outpoint);
+    emit(state.clearErrors().copyWith(selected: selected));
+  }
+
+  /// Goes back to automatic coin selection.
+  void clearCoinSelection() {
+    if (state.isBusy) return;
+    emit(state.clearErrors().copyWith(selected: {}));
   }
 
   Future<void> getBalance() async {
@@ -168,6 +275,7 @@ class SendCubit extends Cubit<SendState> {
     );
     emit(state.copyWith(wallet: updated, balance: balance));
     _walletsCubit.refresh();
+    await loadUtxos();
   }
 
   void adddressChanged(String text) {
@@ -244,15 +352,23 @@ class SendCubit extends Cubit<SendState> {
   /// Validates the entered amount, returning it in sats (0 for a sweep), or
   /// null after emitting an error.
   int? _parseAmount() {
-    if (state.sweepWallet) return 0;
     emit(state.clearErrors());
+    if (state.sweepWallet) {
+      if (state.available > 0) return 0;
+      emit(state.clearErrors().copyWith(errAmount: nothingToSweepError));
+      return null;
+    }
 
     final amount = int.tryParse(state.amount.replaceAll(RegExp('[^0-9]'), ''));
     final String? error;
     if (amount == null || amount <= 0) {
       error = invalidAmountError;
-    } else if (amount > (state.balance ?? state.wallet.balance)) {
-      error = insufficientBalanceError;
+    } else if (amount > state.available) {
+      error = state.manualSelection
+          ? insufficientSelectedError
+          : amount > (state.balance ?? state.wallet.balance)
+          ? insufficientBalanceError
+          : frozenBalanceError;
     } else if (amount < dustLimit) {
       error = belowDustError;
     } else {
@@ -301,6 +417,8 @@ class SendCubit extends Cubit<SendState> {
         feeAbsolute: _draftFee,
         policyPath: '',
         sweep: state.sweepWallet.toString(),
+        utxos: state.selected.toList(),
+        unspendable: state.frozenOutpoints,
       )).orThrow();
 
       final weight = (await BitcoinWorker.weight(
@@ -380,6 +498,8 @@ class SendCubit extends Cubit<SendState> {
         feeAbsolute: fee.toString(),
         policyPath: '',
         sweep: state.sweepWallet.toString(),
+        utxos: state.selected.toList(),
+        unspendable: state.frozenOutpoints,
       )).orThrow();
 
       final outputs = (await BitcoinWorker.decodePsbt(

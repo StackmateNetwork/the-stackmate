@@ -1,83 +1,63 @@
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sats/cubit/pin.dart';
+import 'package:mocktail/mocktail.dart';
+import 'package:sats/cubit/access/app_unlock.dart';
+import 'package:sats/cubit/access/pin_service.dart';
+import 'package:sats/cubit/logger.dart';
 import 'package:sats/main.dart';
-import 'package:sats/model/pin.dart';
-import 'package:sats/model/result.dart';
-import 'package:sats/pkg/extensions.dart';
-import 'package:sats/pkg/interface/storage.dart';
 
-class _PinStore implements IStorage {
-  _PinStore(this.pin);
-  Pin? pin;
+import '../cubit/access/fakes.dart';
 
-  @override
-  R<T> getItem<T>(String cls, int idx) => R(result: pin as T?);
-
-  @override
-  Future<R<bool>> saveItemAt<T>(String cls, int idx, T obj) async {
-    pin = obj as Pin;
-    return const R(result: true);
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
-}
+class _MockLogger extends Mock implements Logger {}
 
 void main() {
-  late PinCubit pinCubit;
-  late GoRouter router;
-
-  Future<void> pumpApp(WidgetTester tester, String initialLocation) async {
-    pinCubit = PinCubit(
-      _PinStore(
-        const Pin(
-          value: '1234',
-          attemptsLeft: 3,
-          lastFailure: 0,
-          isLocked: false,
-        ),
-      ),
-    );
-    await pinCubit.init();
-    router = GoRouter(
+  Future<AppUnlockCubit> pumpApp(
+    WidgetTester tester,
+    String initialLocation, {
+    required bool withPin,
+  }) async {
+    final pins = PinService(MemoryPinStore(), LegacyStore());
+    late AppUnlockCubit cubit;
+    await tester.runAsync(() async {
+      if (withPin) await pins.set('1234');
+      cubit = AppUnlockCubit(pins, _MockLogger());
+      await cubit.start();
+    });
+    final router = GoRouter(
       initialLocation: initialLocation,
       redirect: pinGuard,
       routes: [
-        GoRoute(path: '/', builder: (_, _) => const Text('pin')),
+        GoRoute(path: '/', builder: (_, _) => const Text('start')),
+        GoRoute(path: unlockPath, builder: (_, _) => const Text('unlock')),
         GoRoute(path: '/home', builder: (_, _) => const Text('home')),
       ],
     );
     await tester.pumpWidget(
       BlocProvider.value(
-        value: pinCubit,
+        value: cubit,
         child: MaterialApp.router(routerConfig: router),
       ),
     );
     await tester.pumpAndSettle();
+    addTearDown(cubit.close);
+    return cubit;
   }
 
-  testWidgets('a locked app cannot open other screens', (tester) async {
-    await pumpApp(tester, '/home');
-    expect(find.text('pin'), findsOneWidget);
+  testWidgets('a locked app redirects deep links to the start', (t) async {
+    await pumpApp(t, '/home', withPin: true);
+    expect(find.text('start'), findsOneWidget);
     expect(find.text('home'), findsNothing);
-
-    router.go('/home');
-    await tester.pumpAndSettle();
-    expect(find.text('pin'), findsOneWidget);
   });
 
-  testWidgets('the right PIN unlocks navigation', (tester) async {
-    await pumpApp(tester, '/');
-    for (final d in '1234'.split('')) {
-      pinCubit.addToConfPin(d);
-    }
-    await tester.runAsync(pinCubit.checkEnterPin);
-    expect(pinCubit.state.isVerified, isTrue);
+  testWidgets('the unlock screen is reachable while locked', (t) async {
+    await pumpApp(t, unlockPath, withPin: true);
+    expect(find.text('unlock'), findsOneWidget);
+  });
 
-    router.go('/home');
-    await tester.pumpAndSettle();
+  testWidgets('without a PIN every screen is open', (t) async {
+    await pumpApp(t, '/home', withPin: false);
     expect(find.text('home'), findsOneWidget);
   });
 }

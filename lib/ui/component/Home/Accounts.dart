@@ -6,6 +6,7 @@ import 'package:sats/cubit/wallet/info.dart';
 import 'package:sats/cubit/wallets.dart';
 import 'package:sats/pkg/_locator.dart';
 import 'package:sats/pkg/extensions.dart';
+import 'package:sats/pkg/interface/labels.dart';
 import 'package:sats/pkg/interface/launcher.dart';
 import 'package:sats/pkg/interface/share.dart';
 import 'package:sats/pkg/interface/storage.dart';
@@ -46,6 +47,7 @@ class Accounts extends StatelessWidget {
                   value: InfoCubit(
                     c.read<WalletsCubit>(),
                     locator<IStorage>(),
+                    locator<ILabelStore>(),
                     c.read<Logger>(),
                     locator<ILauncher>(),
                     locator<IShare>(),

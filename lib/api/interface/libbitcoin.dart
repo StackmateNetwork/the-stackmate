@@ -1,6 +1,7 @@
 import 'package:sats/model/core.dart';
 import 'package:sats/model/result.dart';
 import 'package:sats/model/transaction.dart';
+import 'package:sats/model/utxo.dart';
 
 abstract class IStackMateBitcoin {
   R<Seed> generateMaster({
@@ -54,6 +55,13 @@ abstract class IStackMateBitcoin {
     required String dbPath,
   });
 
+  /// The wallet's unspent outputs as of its last sync, largest first.
+  /// Reads the local database only; nothing touches the network.
+  R<List<Utxo>> sqliteListUnspent({
+    required String descriptor,
+    required String dbPath,
+  });
+
   /// Whether [address] is a valid address on [network] ('main' or 'test').
   bool isValidAddress({required String address, required String network});
 
@@ -64,6 +72,12 @@ abstract class IStackMateBitcoin {
     required String dbPath,
   });
 
+  /// Builds an unsigned transaction paying [txOutputs]
+  /// (`address:sats,...`; 0 sats or [sweep] 'true' sends everything).
+  ///
+  /// When [utxos] (outpoints, `txid:vout`) is non-empty, only those coins are
+  /// spent; a sweep then spends exactly them. Otherwise coins are picked
+  /// automatically, never touching [unspendable].
   R<PSBT> sqliteBuildTransaction({
     required String descriptor,
     required String dbPath,
@@ -71,6 +85,8 @@ abstract class IStackMateBitcoin {
     required String feeAbsolute,
     required String policyPath,
     required String sweep,
+    List<String> utxos = const [],
+    List<String> unspendable = const [],
   });
 
   R<List<DecodedTxOutput>> decodePsbt({

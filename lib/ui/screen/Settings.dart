@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sats/pkg/extensions.dart';
 import 'package:sats/ui/component/Settings/BitcoinUnit.dart';
 import 'package:sats/ui/component/Settings/Incognito.dart';
+import 'package:sats/ui/component/Settings/PinCode.dart';
 import 'package:sats/ui/component/Settings/SelectNetwork.dart';
 import 'package:sats/ui/component/Settings/SelectNode.dart';
 
@@ -41,6 +42,8 @@ class SettingsScreen extends StatelessWidget {
               const SetBitcoinUnit(),
               const SizedBox(height: 8),
               const SetIncognito(),
+              const SizedBox(height: 8),
+              const SetPinCode(),
               const SizedBox(height: 18),
               SizedBox(
                 height: 52,

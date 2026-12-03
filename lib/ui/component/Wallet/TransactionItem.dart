@@ -3,9 +3,11 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sats/cubit/preferences.dart';
 import 'package:sats/cubit/wallet/info.dart';
+import 'package:sats/model/label.dart';
 import 'package:sats/model/transaction.dart';
 import 'package:sats/pkg/extensions.dart';
 import 'package:sats/ui/component/Wallet/BumpFee.dart';
+import 'package:sats/ui/component/Wallet/LabelEditor.dart';
 import 'package:sats/ui/component/common/BitcoinDisplayMedium.dart';
 
 class TransactionItem extends StatelessWidget {
@@ -18,6 +20,9 @@ class TransactionItem extends StatelessWidget {
     final preferences = c.select((PreferencesCubit pc) => pc.state);
     final currentHeight = c.select((InfoCubit w) => w.state.currentHeight);
     final confirmations = (currentHeight - transaction.height) + 1;
+    final label = c.select(
+      (InfoCubit w) => w.state.labelFor(LabelType.tx, transaction.txid),
+    );
     final isReceive = transaction.isReceive();
     if (isReceive) {
       return GestureDetector(
@@ -69,6 +74,7 @@ class TransactionItem extends StatelessWidget {
                   ),
                 ],
               ),
+              _TxLabel(label: label),
               const SizedBox(height: 8),
               Text(
                 'TRANSACTION ID'.notLocalised(),
@@ -161,6 +167,7 @@ class TransactionItem extends StatelessWidget {
                 ),
               ],
             ),
+            _TxLabel(label: label),
             const SizedBox(height: 8),
             Text(
               'TRANSACTION ID'.notLocalised(),
@@ -209,6 +216,10 @@ void _showTxinfo(BuildContext c, Transaction transaction) {
   const sats = 'sats';
   final wallet = c.read<InfoCubit>().state.wallet;
   final canBump = wallet?.canSign ?? false;
+  final label = c.read<InfoCubit>().state.labelFor(
+    LabelType.tx,
+    transaction.txid,
+  );
   final isReceive = transaction.isReceive();
   if (isReceive) {
     showCupertinoModalPopup(
@@ -271,6 +282,7 @@ void _showTxinfo(BuildContext c, Transaction transaction) {
                   ),
                 ],
               ),
+              _TxLabel(label: label),
               const SizedBox(height: 8),
               Text(
                 'TRANSACTION ID'.notLocalised(),
@@ -326,6 +338,24 @@ void _showTxinfo(BuildContext c, Transaction transaction) {
           ),
         ),
         actions: [
+          ColoredBox(
+            color: c.colours.surface,
+            child: CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(context);
+                editLabel(
+                  c,
+                  type: LabelType.tx,
+                  ref: transaction.txid,
+                  title: 'TRANSACTION LABEL',
+                );
+              },
+              child: Text(
+                label == null ? 'Add label' : 'Edit label',
+                style: c.fonts.labelLarge!.copyWith(color: c.colours.primary),
+              ),
+            ),
+          ),
           if (transaction.height != 0)
             ColoredBox(
               color: c.colours.surface,
@@ -404,6 +434,7 @@ void _showTxinfo(BuildContext c, Transaction transaction) {
                   ),
                 ],
               ),
+              _TxLabel(label: label),
               const SizedBox(height: 8),
               Text(
                 'TRANSACTION ID'.notLocalised(),
@@ -492,6 +523,24 @@ void _showTxinfo(BuildContext c, Transaction transaction) {
           ),
         ),
         actions: [
+          ColoredBox(
+            color: c.colours.surface,
+            child: CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(context);
+                editLabel(
+                  c,
+                  type: LabelType.tx,
+                  ref: transaction.txid,
+                  title: 'TRANSACTION LABEL',
+                );
+              },
+              child: Text(
+                label == null ? 'Add label' : 'Edit label',
+                style: c.fonts.labelLarge!.copyWith(color: c.colours.primary),
+              ),
+            ),
+          ),
           if (transaction.height == 0 && canBump)
             ColoredBox(
               color: c.colours.surface,
@@ -534,6 +583,29 @@ void _showTxinfo(BuildContext c, Transaction transaction) {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _TxLabel extends StatelessWidget {
+  const _TxLabel({required this.label});
+
+  final String? label;
+
+  @override
+  Widget build(BuildContext c) {
+    if (label == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Text(
+        label!,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: c.fonts.bodyMedium!.copyWith(
+          fontWeight: FontWeight.bold,
+          color: c.colours.onSurface,
+        ),
       ),
     );
   }

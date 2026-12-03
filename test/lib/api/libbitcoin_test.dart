@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:bdk_dart/bdk.dart' as bdk;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sats/api/libbitcoin.dart';
+import 'package:sats/model/core.dart';
 
 /// Offline tests for the BDK-backed wallet engine. Nothing here touches the
 /// network: funding transactions are injected straight into the wallet.
@@ -257,6 +258,95 @@ void main() {
     expect(bumpSigned.result!.isFinalized, true);
   });
 
+  group('coin control', () {
+    const recipient = 'tb1qw2c3lxufxqe2x9s4rdzh65tpf4d7fssjgh8nv6';
+    late ({String pub, String prv}) d;
+    late String dbPath;
+    late String big;
+    late String small;
+
+    /// Outpoints spent by [psbt].
+    Set<String> inputs(String psbt) => {
+      for (final i in bdk.Psbt(
+        psbtBase64: psbt,
+      ).extractTxUncheckedFeeRate().input())
+        '${i.previousOutput.txid}:${i.previousOutput.vout}',
+    };
+
+    setUp(() {
+      d = descriptors(importedWords, '84', 'wpkh');
+      dbPath = '${tmp.path}/coins.db';
+      final address = lib
+          .lastUnusedAddress(descriptor: d.pub, dbPath: dbPath)
+          .result!;
+      _fund(dbPath, d.pub, address.address, 80000);
+      _fund(dbPath, d.pub, address.address, 30000);
+      final utxos = lib
+          .sqliteListUnspent(descriptor: d.pub, dbPath: dbPath)
+          .result!;
+      expect(utxos.map((u) => u.value), [80000, 30000]);
+      big = utxos[0].outpoint;
+      small = utxos[1].outpoint;
+    });
+
+    PSBT build(
+      String outputs, {
+      bool sweep = false,
+      List<String> utxos = const [],
+      List<String> unspendable = const [],
+    }) {
+      final r = lib.sqliteBuildTransaction(
+        descriptor: d.pub,
+        dbPath: dbPath,
+        txOutputs: outputs,
+        feeAbsolute: '500',
+        policyPath: '',
+        sweep: '$sweep',
+        utxos: utxos,
+        unspendable: unspendable,
+      );
+      expect(r.hasError, false, reason: r.error);
+      return r.result!;
+    }
+
+    test('spends only the selected coin', () {
+      final psbt = build('$recipient:10000', utxos: [small]);
+      expect(inputs(psbt.psbt), {small});
+    });
+
+    test('fails when the selected coins cannot cover the amount', () {
+      final r = lib.sqliteBuildTransaction(
+        descriptor: d.pub,
+        dbPath: dbPath,
+        txOutputs: '$recipient:50000',
+        feeAbsolute: '500',
+        policyPath: '',
+        sweep: 'false',
+        utxos: [small],
+      );
+      expect(r.hasError, true);
+    });
+
+    test('automatic selection skips frozen coins', () {
+      final psbt = build('$recipient:10000', unspendable: [big]);
+      expect(inputs(psbt.psbt), {small});
+    });
+
+    test('a sweep leaves frozen coins alone', () {
+      final psbt = build('$recipient:0', sweep: true, unspendable: [small]);
+      expect(inputs(psbt.psbt), {big});
+      final out = lib.decodePsbt(network: network, psbt: psbt.psbt).result!;
+      expect(out.firstWhere((o) => o.to == recipient).value, 80000 - 500);
+    });
+
+    test('a sweep of selected coins spends exactly those', () {
+      final psbt = build('$recipient:0', sweep: true, utxos: [small]);
+      expect(inputs(psbt.psbt), {small});
+      final out = lib.decodePsbt(network: network, psbt: psbt.psbt).result!;
+      expect(out.firstWhere((o) => o.to == recipient).value, 30000 - 500);
+    });
+  });
+
   test('taproot wallet signs offline', () {
     final d = descriptors(importedWords, '86', 'tr');
     final dbPath = '${tmp.path}/tr.db';
@@ -317,7 +407,9 @@ void _applyUnconfirmed(String dbPath, String descriptor, bdk.Transaction tx) {
   wallet.persist(persister: persister);
 }
 
-/// Injects an unconfirmed transaction paying [sats] to [address].
+/// Injects an unconfirmed transaction paying [sats] to [address]. Each
+/// funding spends a different dummy prevout (picked by [sats]) so several
+/// fundings don't conflict.
 void _fund(String dbPath, String descriptor, String address, int sats) {
   final script = bdk.Address(address: address, network: bdk.Network.testnet)
       .scriptPubkey()
@@ -325,7 +417,7 @@ void _fund(String dbPath, String descriptor, String address, int sats) {
   final raw = BytesBuilder()
     ..add(_le(2, 4)) // version
     ..addByte(1) // input count
-    ..add(List.filled(32, 7)) // dummy prevout txid
+    ..add(List.filled(32, sats % 251)) // dummy prevout txid
     ..add(_le(0, 4)) // prevout index
     ..addByte(0) // empty scriptSig
     ..add(_le(0xfffffffd, 4)) // sequence

@@ -3,6 +3,7 @@ import 'package:sats/api/interface/libbitcoin.dart';
 import 'package:sats/model/core.dart';
 import 'package:sats/model/result.dart';
 import 'package:sats/model/transaction.dart';
+import 'package:sats/model/utxo.dart';
 import 'package:sats/pkg/wallet_db.dart';
 
 /// Bitcoin wallet engine backed by BDK (bdk_dart).
@@ -154,6 +155,37 @@ class LibBitcoin implements IStackMateBitcoin {
   });
 
   @override
+  R<List<Utxo>> sqliteListUnspent({
+    required String descriptor,
+    required String dbPath,
+  }) => _guard(() {
+    final (wallet, _) = _openWallet(descriptor, dbPath);
+    final network = _networkOfDescriptor(descriptor);
+    final utxos = [
+      for (final o in wallet.listUnspent())
+        if (!o.isSpent)
+          Utxo(
+            txid: o.outpoint.txid.toString(),
+            vout: o.outpoint.vout,
+            value: o.txout.value.toSat(),
+            address: bdk.Address.fromScript(
+              script: o.txout.scriptPubkey,
+              network: network,
+            ).toString(),
+            isChange: o.keychain == bdk.KeychainKind.internal,
+            derivationIndex: o.derivationIndex,
+            height: switch (o.chainPosition) {
+              final bdk.ConfirmedChainPosition p =>
+                p.confirmationBlockTime.blockId.height,
+              _ => 0,
+            },
+          ),
+    ];
+    utxos.sort((a, b) => b.value.compareTo(a.value));
+    return utxos;
+  });
+
+  @override
   bool isValidAddress({required String address, required String network}) {
     try {
       bdk.Address(address: address.trim(), network: _network(network));
@@ -193,9 +225,19 @@ class LibBitcoin implements IStackMateBitcoin {
     required String feeAbsolute,
     required String policyPath,
     required String sweep,
+    List<String> utxos = const [],
+    List<String> unspendable = const [],
   }) => _guard(() {
     final (wallet, persister) = _openWallet(descriptor, dbPath);
-    final psbt = _buildPsbt(wallet, descriptor, txOutputs, feeAbsolute, sweep);
+    final psbt = _buildPsbt(
+      wallet,
+      descriptor,
+      txOutputs,
+      feeAbsolute,
+      sweep,
+      utxos: utxos,
+      unspendable: unspendable,
+    );
     wallet.persist(persister: persister);
     return psbt;
   });
@@ -439,10 +481,21 @@ class LibBitcoin implements IStackMateBitcoin {
     String descriptor,
     String txOutputs,
     String feeAbsolute,
-    String sweep,
-  ) {
+    String sweep, {
+    required List<String> utxos,
+    required List<String> unspendable,
+  }) {
     final network = _networkOfDescriptor(descriptor);
     var builder = bdk.TxBuilder();
+    if (utxos.isNotEmpty) {
+      builder = builder
+          .addUtxos(outpoints: utxos.map(_outpoint).toList())
+          .manuallySelectedOnly();
+    } else if (unspendable.isNotEmpty) {
+      builder = builder.unspendable(
+        unspendable: unspendable.map(_outpoint).toList(),
+      );
+    }
     for (final output in txOutputs.split(',')) {
       final sep = output.lastIndexOf(':');
       final address = output.substring(0, sep).trim();
@@ -452,7 +505,9 @@ class LibBitcoin implements IStackMateBitcoin {
         network: network,
       ).scriptPubkey();
       if (sweep == 'true' || amount == _sweepAmount) {
-        builder = builder.drainWallet().drainTo(script: script);
+        // With manually selected coins, draining spends exactly those.
+        if (utxos.isEmpty) builder = builder.drainWallet();
+        builder = builder.drainTo(script: script);
       } else {
         builder = builder.addRecipient(
           script: script,
@@ -465,6 +520,15 @@ class LibBitcoin implements IStackMateBitcoin {
     );
     final psbt = builder.finish(wallet: wallet);
     return PSBT(psbt.serialize(), false);
+  }
+
+  static bdk.OutPoint _outpoint(String outpoint) {
+    final sep = outpoint.lastIndexOf(':');
+    if (sep <= 0) throw FormatException('Invalid outpoint: $outpoint');
+    return bdk.OutPoint(
+      txid: bdk.Txid.fromString(hex: outpoint.substring(0, sep)),
+      vout: int.parse(outpoint.substring(sep + 1)),
+    );
   }
 
   int _maxDerivationIndex(bdk.Psbt psbt) {
