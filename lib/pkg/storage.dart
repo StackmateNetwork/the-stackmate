@@ -7,8 +7,8 @@ import 'package:hive_ce_flutter/hive_ce_flutter.dart';
 import 'package:sats/cubit/logger.dart';
 import 'package:sats/model/blockchain.dart';
 import 'package:sats/model/fees.dart';
+import 'package:sats/model/legacy_pin.dart';
 import 'package:sats/model/node.dart';
-import 'package:sats/model/pin.dart';
 import 'package:sats/model/preferences.dart';
 import 'package:sats/model/result.dart';
 import 'package:sats/model/transaction.dart';
@@ -82,7 +82,7 @@ Future<void> initializeHive() async {
 
   // Tor was removed; drop its settings box left by older versions.
   if (await Hive.boxExists('tor')) await Hive.deleteBoxFromDisk('tor');
-  await Hive.openBox<Pin>(
+  await Hive.openBox<LegacyPin>(
     StoreKeys.Pin.name,
     encryptionCipher: HiveAesCipher(encryptionKey),
   );

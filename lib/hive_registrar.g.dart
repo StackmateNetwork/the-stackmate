@@ -5,8 +5,8 @@
 import 'package:hive_ce/hive_ce.dart';
 import 'package:sats/model/blockchain.dart';
 import 'package:sats/model/fees.dart';
+import 'package:sats/model/legacy_pin.dart';
 import 'package:sats/model/node.dart';
-import 'package:sats/model/pin.dart';
 import 'package:sats/model/preferences.dart';
 import 'package:sats/model/transaction.dart';
 import 'package:sats/model/wallet.dart';

@@ -10,7 +10,12 @@ abstract class SStorage {
   Future<R<String>> getValue(
     String key,
   );
+
+  Future<R> deleteValue(String key);
 }
+
+/// The error [SStorage.getValue] returns when [key] holds nothing.
+const noKeyError = 'No Key';
 
 class SecureStorage implements SStorage {
   final storage = const FlutterSecureStorage();
@@ -35,9 +40,19 @@ class SecureStorage implements SStorage {
         key: key,
       );
 
-      if (value == null) throw 'No Key';
+      if (value == null) throw noKeyError;
 
       return R(result: value);
+    } catch (e) {
+      return R(error: e.toString());
+    }
+  }
+
+  @override
+  Future<R> deleteValue(String key) async {
+    try {
+      await storage.delete(key: key);
+      return const R();
     } catch (e) {
       return R(error: e.toString());
     }

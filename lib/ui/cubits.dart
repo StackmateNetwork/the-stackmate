@@ -1,12 +1,13 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sats/cubit/access/app_unlock.dart';
+import 'package:sats/cubit/access/pin_service.dart';
 import 'package:sats/cubit/chain-select.dart';
 import 'package:sats/cubit/fees.dart';
 import 'package:sats/cubit/logger.dart';
 import 'package:sats/cubit/master.dart';
 import 'package:sats/cubit/new-wallet/common/words_cubit.dart';
 import 'package:sats/cubit/node.dart';
-import 'package:sats/cubit/pin.dart';
 import 'package:sats/cubit/preferences.dart';
 import 'package:sats/cubit/wallets.dart';
 import 'package:sats/pkg/_locator.dart';
@@ -31,7 +32,7 @@ class _CubitsState extends State<Cubits> {
   late final WalletsCubit walletsCubit;
   late final NodeAddressCubit nodeAddressCubit;
   late final FeesCubit feesCubit;
-  late final PinCubit pinCubit;
+  late final AppUnlockCubit appUnlockCubit;
   late final WordsCubit wordCubit;
 
   @override
@@ -67,8 +68,8 @@ class _CubitsState extends State<Cubits> {
     );
 
 
-    pinCubit = PinCubit(storage);
-    pinCubit.init();
+    appUnlockCubit = AppUnlockCubit(locator<PinService>(), logger);
+    appUnlockCubit.start();
 
     wordCubit = WordsCubit(mnemonicWords: MnemonicWords());
   }
@@ -93,7 +94,7 @@ class _CubitsState extends State<Cubits> {
         BlocProvider.value(value: nodeAddressCubit),
         BlocProvider.value(value: preferencesCubit),
         BlocProvider.value(value: masterKeyCubit),
-        BlocProvider.value(value: pinCubit),
+        BlocProvider.value(value: appUnlockCubit),
         BlocProvider.value(value: wordCubit),
       ],
       child: BlocListener<ChainSelectCubit, BlockchainState>(

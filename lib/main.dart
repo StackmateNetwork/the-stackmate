@@ -6,7 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:oktoast/oktoast.dart';
-import 'package:sats/cubit/pin.dart';
+import 'package:sats/cubit/access/app_unlock.dart';
+import 'package:sats/cubit/access/pin_policy.dart';
 import 'package:sats/cubit/wallet/info.dart';
 import 'package:sats/model/wallet.dart';
 import 'package:sats/pkg/_locator.dart';
@@ -16,14 +17,16 @@ import 'package:sats/pkg/storage.dart';
 import 'package:sats/ui/cubits.dart';
 import 'package:sats/ui/screen/AddWallet.dart';
 import 'package:sats/ui/screen/BackupWallet.dart';
-import 'package:sats/ui/screen/Landing.dart';
 import 'package:sats/ui/screen/Logs.dart';
 import 'package:sats/ui/screen/NewWallet/Derive.dart';
 import 'package:sats/ui/screen/NewWallet/SeedGenerate.dart';
 import 'package:sats/ui/screen/NewWallet/SeedImport.dart';
+import 'package:sats/ui/screen/PinSettings.dart';
+import 'package:sats/ui/screen/PinUnlock.dart';
 import 'package:sats/ui/screen/Receive.dart';
 import 'package:sats/ui/screen/Send.dart';
 import 'package:sats/ui/screen/Settings.dart';
+import 'package:sats/ui/screen/Start.dart';
 import 'package:sats/ui/screen/WalletSingle.dart';
 import 'package:sats/ui/screen/WalletsHome.dart';
 import 'package:sats/ui/style.dart';
@@ -41,12 +44,15 @@ void main() async {
   );
 }
 
-/// Every screen but the PIN screen needs an unlocked app.
+/// Every screen but the start and unlock screens needs an unlocked app.
 String? pinGuard(BuildContext context, GoRouterState state) {
-  if (state.matchedLocation == '/') return null;
-  final unlocked = context.read<PinCubit>().state.isVerified;
+  final location = state.matchedLocation;
+  if (location == '/' || location == unlockPath) return null;
+  final unlocked = context.read<AppUnlockCubit>().state.isUnlocked;
   return unlocked ? null : '/';
 }
+
+const unlockPath = '/unlock';
 
 class Stackmate extends StatelessWidget {
   @override
@@ -70,7 +76,7 @@ class Stackmate extends StatelessWidget {
               data: mediaQueryData.copyWith(
                 textScaler: const TextScaler.linear(1.001),
               ),
-              child: child!,
+              child: AppLock(router: _router, child: child!),
             );
           },
           debugShowCheckedModeBanner: false,
@@ -87,7 +93,15 @@ class Stackmate extends StatelessWidget {
     routes: [
       GoRoute(
         path: '/',
-        builder: (_, _) => const LandingScreen(),
+        builder: (_, _) => const StartScreen(),
+      ),
+      GoRoute(
+        path: unlockPath,
+        builder: (_, _) => const PinUnlockScreen(),
+      ),
+      GoRoute(
+        path: '/pin-settings',
+        builder: (_, _) => const PinSettingsScreen(),
       ),
       GoRoute(
         path: '/home',
@@ -148,4 +162,70 @@ class Stackmate extends StatelessWidget {
     ],
     errorBuilder: (context, state) => Container(color: Colors.red),
   );
+}
+
+/// Shows the unlock screen whenever the app locks, on top of whatever is
+/// open so nothing is lost, and locks the app after
+/// [PinPolicy.backgroundLockDelay] in the background.
+class AppLock extends StatefulWidget {
+  const AppLock({super.key, required this.router, required this.child});
+
+  final GoRouter router;
+  final Widget child;
+
+  @override
+  State<AppLock> createState() => _AppLockState();
+}
+
+class _AppLockState extends State<AppLock> {
+  late final AppLifecycleListener _lifecycle;
+  DateTime? _backgroundedAt;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+      onHide: _backgrounded,
+      onPause: _backgrounded,
+      onResume: _resumed,
+    );
+    // The app may have locked before this listened.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final status = context.read<AppUnlockCubit>().state.status;
+      if (status == UnlockStatus.locked) _showUnlock();
+    });
+  }
+
+  void _backgrounded() => _backgroundedAt ??= DateTime.now();
+
+  void _resumed() {
+    final since = _backgroundedAt;
+    _backgroundedAt = null;
+    if (since == null) return;
+    if (DateTime.now().difference(since) >= PinPolicy.backgroundLockDelay) {
+      context.read<AppUnlockCubit>().lock();
+    }
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  void _showUnlock() {
+    final top = widget.router.routerDelegate.currentConfiguration.uri.path;
+    if (top != unlockPath) widget.router.push(unlockPath);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocListener<AppUnlockCubit, AppUnlockState>(
+      listenWhen: (p, n) =>
+          p.status != n.status && n.status == UnlockStatus.locked,
+      listener: (_, _) => _showUnlock(),
+      child: widget.child,
+    );
+  }
 }

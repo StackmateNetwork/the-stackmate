@@ -1,22 +1,22 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
-part of 'pin.dart';
+part of 'legacy_pin.dart';
 
 // **************************************************************************
 // TypeAdapterGenerator
 // **************************************************************************
 
-class PinClassAdapter extends TypeAdapter<_Pin> {
+class PinClassAdapter extends TypeAdapter<_LegacyPin> {
   @override
   final typeId = 9;
 
   @override
-  _Pin read(BinaryReader reader) {
+  _LegacyPin read(BinaryReader reader) {
     final numOfFields = reader.readByte();
     final fields = <int, dynamic>{
       for (int i = 0; i < numOfFields; i++) reader.readByte(): reader.read(),
     };
-    return _Pin(
+    return _LegacyPin(
       value: fields[0] as String,
       attemptsLeft: (fields[1] as num).toInt(),
       lastFailure: (fields[2] as num).toInt(),
@@ -26,7 +26,7 @@ class PinClassAdapter extends TypeAdapter<_Pin> {
   }
 
   @override
-  void write(BinaryWriter writer, _Pin obj) {
+  void write(BinaryWriter writer, _LegacyPin obj) {
     writer
       ..writeByte(5)
       ..writeByte(0)
