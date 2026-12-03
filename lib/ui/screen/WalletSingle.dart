@@ -4,6 +4,7 @@ import 'package:sats/cubit/fees.dart';
 import 'package:sats/cubit/wallet/info.dart';
 import 'package:sats/pkg/extensions.dart';
 import 'package:sats/ui/component/Wallet/Balance.dart';
+import 'package:sats/ui/component/Wallet/CoinList.dart';
 import 'package:sats/ui/component/Wallet/Info.dart';
 import 'package:sats/ui/component/Wallet/Loader.dart';
 import 'package:sats/ui/component/Wallet/TransactionList.dart';
@@ -16,7 +17,7 @@ class _Wallet extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     final zeroBal = c.select((InfoCubit wc) => wc.state.zeroBalance());
-    final showInfo = c.select((InfoCubit wc) => wc.state.showInfo);
+    final pane = c.select((InfoCubit wc) => wc.state.pane);
     final isLoading = c.select((InfoCubit wc) => wc.state.loadingTransactions);
     final wallet = c.select((InfoCubit wc) => wc.state.wallet);
     return BlocListener<InfoCubit, InfoState>(
@@ -83,10 +84,25 @@ class _Wallet extends StatelessWidget {
                             children: [
                               IconButton(
                                 color: c.colours.primary,
+                                tooltip: 'Wallet info',
+                                isSelected: pane == WalletPane.info,
                                 onPressed: () {
-                                  c.read<InfoCubit>().toggleShowInfo();
+                                  c.read<InfoCubit>().showPane(WalletPane.info);
                                 },
                                 icon: const Icon(Icons.info_outline),
+                                selectedIcon: const Icon(Icons.info),
+                              ),
+                              IconButton(
+                                color: c.colours.primary,
+                                tooltip: 'Coins',
+                                isSelected: pane == WalletPane.coins,
+                                onPressed: () {
+                                  c.read<InfoCubit>().showPane(
+                                    WalletPane.coins,
+                                  );
+                                },
+                                icon: const Icon(Icons.toll_outlined),
+                                selectedIcon: const Icon(Icons.toll),
                               ),
                               AnimatedOpacity(
                                 duration: const Duration(milliseconds: 100),
@@ -150,7 +166,11 @@ class _Wallet extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 6),
-                  if (!showInfo) TransactionsList() else const WalletInfo(),
+                  switch (pane) {
+                    WalletPane.history => TransactionsList(),
+                    WalletPane.coins => const CoinsList(),
+                    WalletPane.info => const WalletInfo(),
+                  },
                 ],
               ),
             ),

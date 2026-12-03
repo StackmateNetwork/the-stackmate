@@ -15,6 +15,7 @@ import 'package:sats/model/transaction.dart';
 import 'package:sats/model/wallet.dart';
 import 'package:sats/pkg/_locator.dart';
 import 'package:sats/pkg/interface/storage.dart';
+import 'package:sats/pkg/labels.dart';
 
 enum StoreKeys {
   Wallet,
@@ -83,6 +84,10 @@ Future<void> initializeHive() async {
   if (await Hive.boxExists('tor')) await Hive.deleteBoxFromDisk('tor');
   await Hive.openBox<Pin>(
     StoreKeys.Pin.name,
+    encryptionCipher: HiveAesCipher(encryptionKey),
+  );
+  await Hive.openBox<String>(
+    labelsBoxName,
     encryptionCipher: HiveAesCipher(encryptionKey),
   );
 }

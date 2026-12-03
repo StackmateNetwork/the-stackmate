@@ -11,6 +11,7 @@ import 'package:sats/model/wallet.dart';
 import 'package:sats/pkg/_locator.dart';
 import 'package:sats/pkg/extensions.dart';
 import 'package:sats/pkg/interface/clipboard.dart';
+import 'package:sats/pkg/interface/labels.dart';
 import 'package:sats/pkg/interface/share.dart';
 import 'package:sats/pkg/interface/storage.dart';
 import 'package:sats/ui/component/Send/Address.dart';
@@ -165,6 +166,7 @@ class WalletSendScreen extends StatelessWidget {
         context.read<FeesCubit>(),
         locator<IStorage>(),
         context.read<MasterKeyCubit>(),
+        locator<ILabelStore>(),
         wallet,
       ),
       child: const _WalletSend(),

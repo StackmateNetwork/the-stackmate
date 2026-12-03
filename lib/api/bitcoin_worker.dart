@@ -4,6 +4,7 @@ import 'package:sats/api/libbitcoin.dart';
 import 'package:sats/model/core.dart';
 import 'package:sats/model/result.dart';
 import 'package:sats/model/transaction.dart';
+import 'package:sats/model/utxo.dart';
 
 /// Runs blocking BDK calls on a background isolate.
 ///
@@ -36,6 +37,14 @@ abstract final class BitcoinWorker {
     required String dbPath,
   }) => Isolate.run(
     () => LibBitcoin().sqliteHistory(descriptor: descriptor, dbPath: dbPath),
+  );
+
+  static Future<R<List<Utxo>>> listUnspent({
+    required String descriptor,
+    required String dbPath,
+  }) => Isolate.run(
+    () =>
+        LibBitcoin().sqliteListUnspent(descriptor: descriptor, dbPath: dbPath),
   );
 
   static Future<R<Address>> lastUnusedAddress({
@@ -84,6 +93,8 @@ abstract final class BitcoinWorker {
     required String feeAbsolute,
     required String policyPath,
     required String sweep,
+    List<String> utxos = const [],
+    List<String> unspendable = const [],
   }) => Isolate.run(
     () => LibBitcoin().sqliteBuildTransaction(
       descriptor: descriptor,
@@ -92,6 +103,8 @@ abstract final class BitcoinWorker {
       feeAbsolute: feeAbsolute,
       policyPath: policyPath,
       sweep: sweep,
+      utxos: utxos,
+      unspendable: unspendable,
     ),
   );
 

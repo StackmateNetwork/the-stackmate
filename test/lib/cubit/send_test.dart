@@ -12,6 +12,7 @@ import 'package:sats/model/blockchain.dart';
 import 'package:sats/model/result.dart';
 import 'package:sats/model/wallet.dart';
 import 'package:sats/pkg/interface/clipboard.dart';
+import 'package:sats/pkg/interface/labels.dart';
 import 'package:sats/pkg/interface/share.dart';
 import 'package:sats/pkg/interface/storage.dart';
 
@@ -36,6 +37,8 @@ class _MockStorage extends Mock implements IStorage {}
 
 class _MockMaster extends Mock implements MasterKeyCubit {}
 
+class _MockLabels extends Mock implements ILabelStore {}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -59,6 +62,7 @@ void main() {
 
   late _MockCore core;
   late _MockClipBoard clipBoard;
+  late _MockLabels labels;
 
   Future<SendCubit> build() async {
     final chain = _MockChain();
@@ -80,6 +84,7 @@ void main() {
       _MockFees(),
       _MockStorage(),
       _MockMaster(),
+      labels,
       wallet,
     );
     await pumpEventQueue();
@@ -89,6 +94,9 @@ void main() {
   setUp(() {
     core = _MockCore();
     clipBoard = _MockClipBoard();
+    labels = _MockLabels();
+    when(() => labels.frozen(any())).thenReturn({});
+    when(() => labels.forWallet(any())).thenReturn({});
     when(
       () => core.isValidAddress(
         address: any(named: 'address'),

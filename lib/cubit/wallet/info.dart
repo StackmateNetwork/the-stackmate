@@ -7,8 +7,13 @@ import 'package:sats/cubit/logger.dart';
 import 'package:sats/cubit/node.dart';
 import 'package:sats/cubit/wallets.dart';
 import 'package:sats/model/blockchain.dart';
+import 'package:sats/model/label.dart';
 import 'package:sats/model/transaction.dart';
+import 'package:sats/model/utxo.dart';
 import 'package:sats/model/wallet.dart';
+import 'package:sats/pkg/_locator.dart';
+import 'package:sats/pkg/interface/clipboard.dart';
+import 'package:sats/pkg/interface/labels.dart';
 import 'package:sats/pkg/interface/launcher.dart';
 import 'package:sats/pkg/interface/share.dart';
 import 'package:sats/pkg/interface/storage.dart';
@@ -18,6 +23,9 @@ import 'package:sats/pkg/validation.dart';
 import 'package:sats/pkg/wallet_db.dart';
 
 part 'info.freezed.dart';
+
+/// What the wallet screen shows below its action buttons.
+enum WalletPane { history, coins, info }
 
 @freezed
 abstract class InfoState with _$InfoState {
@@ -32,7 +40,16 @@ abstract class InfoState with _$InfoState {
     @Default([]) List<Transaction> transactions,
     @Default('') String errDeleting,
     @Default(false) bool deleted,
-    @Default(false) bool showInfo,
+    @Default(WalletPane.history) WalletPane pane,
+    @Default(false) bool loadingUtxos,
+    @Default('') String errLoadingUtxos,
+    @Default([]) List<Utxo> utxos,
+
+    /// The wallet's labels, keyed by [labelKey].
+    @Default({}) Map<String, String> labels,
+
+    /// Outpoints the user marked "do not spend".
+    @Default({}) Set<String> frozen,
     @Default(0) int currentHeight,
     @Default('') String passPhraseTest,
     @Default(false) bool ppTestPassed,
@@ -42,12 +59,26 @@ abstract class InfoState with _$InfoState {
 
   bool zeroBalance() => balance == 0;
   bool zeroBalanceAmt() => balance == 0;
+
+  String? labelFor(LabelType type, String ref) => labels[labelKey(type, ref)];
+
+  /// A coin's own label, else the label of the address it was received on,
+  /// else the label of the transaction that created it.
+  String? coinLabel(Utxo utxo) => coinLabelIn(
+    labels,
+    outpoint: utxo.outpoint,
+    address: utxo.address,
+    txid: utxo.txid,
+  );
+
+  bool isFrozen(Utxo utxo) => frozen.contains(utxo.outpoint);
 }
 
 class InfoCubit extends Cubit<InfoState> {
   InfoCubit(
     this._walletsCubit,
     this._storage,
+    this._labels,
     this._logger,
     this._launcher,
     this._share,
@@ -61,6 +92,7 @@ class InfoCubit extends Cubit<InfoState> {
 
   final WalletsCubit _walletsCubit;
   final IStorage _storage;
+  final ILabelStore _labels;
   final Logger _logger;
   final IShare _share;
   final ILauncher _launcher;
@@ -87,7 +119,11 @@ class InfoCubit extends Cubit<InfoState> {
           transactions: wallet.transactions,
           errorPPTest: '',
           ppTestPassed: false,
-          showInfo: wallet.transactions.isEmpty,
+          pane: wallet.transactions.isEmpty
+              ? WalletPane.info
+              : WalletPane.history,
+          labels: _labels.forWallet(wallet.uid),
+          frozen: _labels.frozen(wallet.uid),
         ),
       );
       return;
@@ -118,8 +154,11 @@ class InfoCubit extends Cubit<InfoState> {
         wallet: latest,
         balance: latest.balance,
         transactions: latest.transactions,
+        labels: _labels.forWallet(latest.uid),
+        frozen: _labels.frozen(latest.uid),
       ),
     );
+    if (state.pane == WalletPane.coins) loadUtxos();
   }
 
   Future<void> sqliteSyncHistory() async {
@@ -200,6 +239,7 @@ class InfoCubit extends Cubit<InfoState> {
 
       await addTransactionsToStorage(transactions);
 
+      await loadUtxos();
       return;
     } catch (e, s) {
       emit(
@@ -341,6 +381,7 @@ class InfoCubit extends Cubit<InfoState> {
       final deleted =
           _storage.deleteItemAt<Wallet>(StoreKeys.Wallet.name, wallet.id!);
       if (deleted.hasError) throw deleted.error!;
+      await _labels.deleteWallet(wallet.uid);
       _walletsCubit.refresh();
       emit(state.copyWith(deleted: true));
     } catch (e, s) {
@@ -349,8 +390,91 @@ class InfoCubit extends Cubit<InfoState> {
     }
   }
 
-  void toggleShowInfo() {
-    emit(state.copyWith(showInfo: !state.showInfo));
+  /// Shows [pane]; selecting the pane already shown goes back to history.
+  void showPane(WalletPane pane) {
+    final next = state.pane == pane ? WalletPane.history : pane;
+    emit(state.copyWith(pane: next));
+    if (next == WalletPane.coins) loadUtxos();
+  }
+
+  /// Reads the coins from the wallet database as of the last sync.
+  Future<void> loadUtxos() async {
+    final wallet = state.wallet;
+    if (wallet == null || state.loadingUtxos) return;
+    emit(state.copyWith(loadingUtxos: true, errLoadingUtxos: ''));
+    try {
+      final dbPath = await walletDbPath(wallet.label, wallet.uid);
+      final utxos = (await BitcoinWorker.listUnspent(
+        descriptor: wallet.descriptor,
+        dbPath: dbPath,
+      )).orThrow();
+      emit(state.copyWith(loadingUtxos: false, utxos: utxos));
+    } catch (e, s) {
+      emit(state.copyWith(loadingUtxos: false, errLoadingUtxos: e.toString()));
+      _logger.logException(e, 'InfoCubit.loadUtxos', s);
+    }
+  }
+
+  Future<void> setLabel(LabelType type, String ref, String label) async {
+    final wallet = state.wallet;
+    if (wallet == null) return;
+    try {
+      await _labels.set(wallet.uid, type, ref, label);
+      emit(state.copyWith(labels: _labels.forWallet(wallet.uid)));
+    } catch (e, s) {
+      _logger.logException(e, 'InfoCubit.setLabel', s);
+    }
+  }
+
+  /// Marks [utxo] "do not spend", or clears the mark.
+  Future<void> setFrozen(Utxo utxo, bool frozen) async {
+    final wallet = state.wallet;
+    if (wallet == null) return;
+    try {
+      await _labels.setFrozen(wallet.uid, utxo.outpoint, frozen);
+      emit(state.copyWith(frozen: _labels.frozen(wallet.uid)));
+    } catch (e, s) {
+      _logger.logException(e, 'InfoCubit.setFrozen', s);
+    }
+  }
+
+  /// Imports BIP-329 labels from the clipboard. Returns a message for the
+  /// user.
+  Future<String> importLabels() async {
+    final wallet = state.wallet;
+    if (wallet == null) return 'No wallet.';
+    try {
+      final pasted = await locator<IClipBoard>().pasteFromClipBoard();
+      final text = pasted.result?.trim() ?? '';
+      if (pasted.hasError || text.isEmpty) return 'Clipboard is empty.';
+      final count = await _labels.importBip329(wallet.uid, text);
+      emit(
+        state.copyWith(
+          labels: _labels.forWallet(wallet.uid),
+          frozen: _labels.frozen(wallet.uid),
+        ),
+      );
+      return count == 0
+          ? 'No BIP-329 labels found in the clipboard.'
+          : 'Imported $count label${count == 1 ? '' : 's'}.';
+    } catch (e, s) {
+      _logger.logException(e, 'InfoCubit.importLabels', s);
+      return 'Could not import labels: $e';
+    }
+  }
+
+  /// Shares the wallet's labels as a BIP-329 file body.
+  void exportLabels() {
+    final wallet = state.wallet;
+    if (wallet == null) return;
+    try {
+      _share.share(
+        text: _labels.exportBip329(wallet.uid),
+        subjectForEmail: '${wallet.label} labels (BIP-329)',
+      );
+    } catch (e, s) {
+      _logger.logException(e, 'InfoCubit.exportLabels', s);
+    }
   }
 
   void passPhraseChanged(String text) {
